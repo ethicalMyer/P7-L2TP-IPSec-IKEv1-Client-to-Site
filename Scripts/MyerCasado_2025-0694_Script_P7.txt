@@ -1,0 +1,155 @@
+P7 - L2TP/IPSec IKEv1 Client-to-Site VPN
+Myer Nathaniel Casado Medina
+Matricula: 2025-0694
+
+========== R1 - VPN SERVER ==========
+enable
+configure terminal
+hostname R1-VPN-SERVER
+
+aaa new-model
+aaa authentication ppp default local
+aaa authorization network default local
+
+username vpnuser password 0 vpn123
+
+ip local pool VPN-POOL 10.69.69.10 10.69.69.20
+
+interface Ethernet0/0
+ ip address 200.69.17.2 255.255.255.252
+ crypto map L2TP-MAP
+ no shutdown
+exit
+
+interface Ethernet0/1
+ ip address 192.168.69.1 255.255.255.0
+ no shutdown
+exit
+
+interface Virtual-Template1
+ ip unnumbered Ethernet0/1
+ peer default ip address pool VPN-POOL
+ ppp authentication chap ms-chap-v2
+exit
+
+vpdn enable
+vpdn-group L2TP-GROUP
+ accept-dialin
+  protocol l2tp
+  virtual-template 1
+ no l2tp tunnel authentication
+exit
+
+crypto isakmp policy 10
+ encr aes 256
+ authentication pre-share
+ group 14
+exit
+
+crypto isakmp key Cisco2025-0694 address 0.0.0.0 0.0.0.0
+
+crypto ipsec transform-set L2TP-SET esp-aes 256 esp-sha-hmac
+ mode transport
+exit
+
+crypto dynamic-map L2TP-DYN 10
+ set transform-set L2TP-SET
+exit
+
+crypto map L2TP-MAP 10 ipsec-isakmp dynamic L2TP-DYN
+
+ip route 0.0.0.0 0.0.0.0 200.69.17.1
+
+end
+write memory
+
+
+========== R2 - ISP ==========
+enable
+configure terminal
+hostname R2-ISP
+
+interface Ethernet0/0
+ ip address 200.69.7.1 255.255.255.252
+ no shutdown
+exit
+
+interface Ethernet0/1
+ ip address 200.69.17.1 255.255.255.252
+ no shutdown
+exit
+
+end
+write memory
+
+
+========== VPC LAN ==========
+ip 192.168.69.10/24 192.168.69.1
+
+
+========== CLIENTE LINUX ==========
+sudo apt update
+sudo apt install strongswan xl2tpd ppp -y
+
+sudo nano /etc/ipsec.conf
+# Agregar:
+config setup
+conn L2TP-IPSEC
+    keyexchange=ikev1
+    authby=secret
+    type=transport
+    left=%defaultroute
+    leftprotoport=17/1701
+    right=200.69.17.2
+    rightprotoport=17/1701
+    auto=add
+
+sudo nano /etc/ipsec.secrets
+# Agregar:
+: PSK "Cisco2025-0694"
+
+sudo nano /etc/xl2tpd/xl2tpd.conf
+# Agregar:
+[lac vpn]
+lns = 200.69.17.2
+ppp debug = yes
+pppoptfile = /etc/ppp/options.l2tpd.client
+length bit = yes
+
+sudo nano /etc/ppp/options.l2tpd.client
+# Agregar:
+ipcp-accept-local
+ipcp-accept-remote
+refuse-eap
+require-chap
+noccp
+noauth
+mtu 1410
+mru 1410
+defaultroute
+usepeerdns
+name vpnuser
+password vpn123
+
+sudo systemctl restart strongswan-starter
+sudo systemctl restart xl2tpd
+
+sudo ipsec up L2TP-IPSEC
+echo "c vpn" | sudo tee /var/run/xl2tpd/l2tp-control
+
+
+========== VERIFICACION ==========
+# En R1:
+show ip interface brief
+show crypto isakmp sa
+show crypto ipsec sa
+show vpdn
+
+# En Linux:
+ip a
+ip route
+ping 192.168.69.1
+ping 192.168.69.10
+
+# En VPC:
+ping 192.168.69.1
